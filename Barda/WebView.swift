@@ -10,6 +10,8 @@ struct WebView: UIViewRepresentable {
     let url: URL
     @Binding var loadError: String?
     @Binding var toast: String?
+    @Binding var isLoading: Bool
+    @Binding var pageShown: Bool
     let reloadToken: Int
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -43,14 +45,18 @@ struct WebView: UIViewRepresentable {
         web.scrollView.refreshControl = refresh
 
         context.coordinator.webView = web
-        web.load(URLRequest(url: url))
+        context.coordinator.reloadToken = reloadToken
+        context.coordinator.observeLoading(of: web)
+        context.coordinator.load(url, in: web)
         return web
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
-        if context.coordinator.reloadToken != reloadToken || web.url == nil {
+        // Seul le jeton relance : `web.url` peut être nil après un échec, et s'y fier
+        // risquerait de recharger à chaque rafraîchissement de la vue.
+        if context.coordinator.reloadToken != reloadToken {
             context.coordinator.reloadToken = reloadToken
-            web.load(URLRequest(url: url))
+            context.coordinator.load(url, in: web)
         }
     }
 
@@ -63,6 +69,7 @@ struct WebView: UIViewRepresentable {
         private var printers: [String: LabelPrinter] = [:]
         weak var webView: WKWebView?
         var reloadToken = -1
+        private var loadingObservation: NSKeyValueObservation?
 
         init(_ parent: WebView) {
             self.parent = parent
@@ -83,6 +90,30 @@ struct WebView: UIViewRepresentable {
 
         // MARK: chargement
 
+        func load(_ url: URL, in web: WKWebView) {
+            // « mac.local:3210 » se lit comme un schéma inconnu : WebKit l'ignore sans
+            // signaler d'erreur, et l'attente ne finirait jamais.
+            guard ["http", "https"].contains(url.scheme?.lowercased()) else {
+                DispatchQueue.main.async {
+                    self.parent.isLoading = false
+                    self.parent.loadError = "L'adresse doit commencer par http:// ou https://."
+                }
+                return
+            }
+            web.load(URLRequest(url: url))
+        }
+
+        func observeLoading(of web: WKWebView) {
+            loadingObservation = web.observe(\.isLoading) { [weak self] web, _ in
+                // Hors de la mise à jour SwiftUI en cours, qui interdit de modifier l'état.
+                DispatchQueue.main.async { self?.parent.isLoading = web.isLoading }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            parent.pageShown = true
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
             parent.loadError = nil
@@ -101,6 +132,8 @@ struct WebView: UIViewRepresentable {
             let ns = error as NSError
             guard ns.code != NSURLErrorCancelled else { return }
             parent.loadError = ns.localizedDescription
+            // Un échec immédiat peut survenir sans que `isLoading` ait changé.
+            parent.isLoading = false
         }
 
         // La caméra du scanner passe par getUserMedia : sans cette autorisation
