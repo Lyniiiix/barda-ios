@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Protocole repris tel quel du client TypeScript de `fichero-printer` (MIT), que
 /// la version web utilise déjà : mêmes UUID, mêmes commandes, mêmes temporisations.
-/// Ici, seule la couche transport change — CoreBluetooth au lieu de Web Bluetooth.
+/// Ici, seule la couche transport change : CoreBluetooth au lieu de Web Bluetooth.
 ///
 /// Tout le dialogue se déroule sur `workQueue`, qui a le droit de bloquer sur des
 /// sémaphores ; les rappels CoreBluetooth arrivent sur `bleQueue`. Le thread
@@ -89,7 +89,7 @@ final class FicheroD11s: NSObject, LabelPrinter {
     // MARK: - API
 
     /// Imprime `copies` exemplaires d'une image déjà tramée en 1 bit par pixel,
-    /// 12 octets par ligne — exactement ce que produit `ImageEncoder` côté web.
+    /// 12 octets par ligne, exactement ce que produit `ImageEncoder` côté web.
     func print(rows: Int, raster: Data, copies: Int, density: UInt8,
                progress: @escaping (String) -> Void,
                completion: @escaping (Result<Void, Error>) -> Void) {

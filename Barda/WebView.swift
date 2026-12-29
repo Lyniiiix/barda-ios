@@ -4,7 +4,7 @@ import WebKit
 /// La coquille : l'app web telle quelle, plus un pont d'impression.
 ///
 /// Rien de l'interface n'est réécrit ici. Le natif n'apporte que ce que Safari
-/// refuse — le Bluetooth — et le site continue d'être mis à jour par un simple
+/// refuse, le Bluetooth, et le site continue d'être mis à jour par un simple
 /// `git push`, sans repasser par l'App Store.
 struct WebView: UIViewRepresentable {
     let url: URL
@@ -23,7 +23,7 @@ struct WebView: UIViewRepresentable {
         controller.addUserScript(WKUserScript(
             source: "window.__bardaNative = true;",
             injectionTime: .atDocumentStart,
-            forMainFrameOnly: false))
+            forMainFrameOnly: true))
 
         let config = WKWebViewConfiguration()
         config.userContentController = controller
@@ -106,6 +106,67 @@ struct WebView: UIViewRepresentable {
             web.load(URLRequest(url: url))
         }
 
+        // MARK: liens
+
+        /// Le site configuré, à l'exclusion de tout autre. Passer de http à https sur
+        /// le même nom compte comme le même site : c'est ce que fait une redirection.
+        private func isBarda(scheme: String?, host: String?, port: Int?) -> Bool {
+            let site = parent.url
+            guard let host, let scheme = scheme?.lowercased(),
+                  host.lowercased() == site.host?.lowercased() else { return false }
+            func normalized(_ port: Int?, _ scheme: String?) -> Int {
+                if let port, port > 0 { return port }
+                return scheme == "https" ? 443 : 80
+            }
+            if scheme == "https", normalized(port, scheme) == 443 { return true }
+            return scheme == site.scheme?.lowercased()
+                && normalized(port, scheme) == normalized(site.port, scheme)
+        }
+
+        private func isBarda(_ url: URL) -> Bool {
+            isBarda(scheme: url.scheme, host: url.host, port: url.port)
+        }
+
+        private func isBarda(_ origin: WKSecurityOrigin) -> Bool {
+            isBarda(scheme: origin.protocol, host: origin.host, port: origin.port)
+        }
+
+        /// Un lien vers un autre site s'ouvre dans Safari, un numéro ou un e-mail dans
+        /// son app. Les redirections (une page de connexion, par exemple) restent ici.
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url else { return decisionHandler(.cancel) }
+            switch url.scheme?.lowercased() {
+            case "http", "https":
+                if action.navigationType == .linkActivated, !isBarda(url) {
+                    UIApplication.shared.open(url)
+                    decisionHandler(.cancel)
+                } else {
+                    decisionHandler(.allow)
+                }
+            case "mailto", "tel":
+                if action.navigationType == .linkActivated { UIApplication.shared.open(url) }
+                decisionHandler(.cancel)
+            case "about", "blob", "data":
+                decisionHandler(.allow)
+            default:
+                decisionHandler(.cancel)
+            }
+        }
+
+        /// `target="_blank"` : sans cette méthode, WKWebView ignore le toucher. Un
+        /// document de Barda s'ouvre sur place (glisser depuis le bord pour revenir).
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            guard let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+            if isBarda(url) {
+                webView.load(action.request)
+            } else if action.navigationType == .linkActivated {
+                UIApplication.shared.open(url)
+            }
+            return nil
+        }
+
         func observeLoading(of web: WKWebView) {
             loadingObservation = web.observe(\.isLoading) { [weak self] web, _ in
                 // Hors de la mise à jour SwiftUI en cours, qui interdit de modifier l'état.
@@ -146,13 +207,14 @@ struct WebView: UIViewRepresentable {
                      initiatedByFrame frame: WKFrameInfo,
                      type: WKMediaCaptureType,
                      decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-            decisionHandler(origin.host == parent.url.host ? .grant : .deny)
+            decisionHandler(type == .camera && isBarda(origin) ? .grant : .deny)
         }
 
         // MARK: pont
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any],
+            guard message.frameInfo.isMainFrame, isBarda(message.frameInfo.securityOrigin),
+                  let body = message.body as? [String: Any],
                   let id = body["id"] as? String else { return }
 
             switch body["action"] as? String {
@@ -164,7 +226,7 @@ struct WebView: UIViewRepresentable {
                 }
                 guard let base64 = body["raster"] as? String,
                       let raster = Data(base64Encoded: base64),
-                      let rows = body["rows"] as? Int else {
+                      let rows = body["rows"] as? Int, (1...0xffff).contains(rows) else {
                     reply(id, ok: false, message: "étiquette illisible")
                     return
                 }
@@ -174,7 +236,8 @@ struct WebView: UIViewRepresentable {
                     reply(id, ok: false, message: Printers.Failure.badRaster(printer.name).localizedDescription)
                     return
                 }
-                let copies = body["copies"] as? Int ?? 1
+                // Le site s'arrête à 20 exemplaires.
+                let copies = min(max(body["copies"] as? Int ?? 1, 1), 20)
                 let density = UInt8(clamping: body["density"] as? Int ?? 2)
 
                 printer.print(rows: rows, raster: raster, copies: copies, density: density) { [weak self] step in
@@ -201,10 +264,12 @@ struct WebView: UIViewRepresentable {
         }
 
         private func reply(_ id: String, ok: Bool, message: String) {
-            let escaped = message.replacingOccurrences(of: "\\", with: "\\\\")
-                                 .replacingOccurrences(of: "\"", with: "\\\"")
-            webView?.evaluateJavaScript(
-                "window.__bardaReply && window.__bardaReply(\"\(id)\", \(ok), \"\(escaped)\")")
+            // Une impression dure plusieurs secondes : la page a pu changer entre-temps.
+            guard let webView, let url = webView.url, isBarda(url) else { return }
+            webView.callAsyncJavaScript(
+                "window.__bardaReply && window.__bardaReply(id, ok, message)",
+                arguments: ["id": id, "ok": ok, "message": message],
+                in: nil, in: .page)
         }
     }
 }
