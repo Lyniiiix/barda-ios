@@ -19,7 +19,7 @@ que si un protocole d'impression change.
 |---|---|
 | `BardaApp.swift` | point d'entrée SwiftUI |
 | `ContentView.swift` | la vue web, plus un écran d'erreur qui permet de changer l'adresse |
-| `WebView.swift` | `WKWebView`, le pont JS ⇄ Swift et l'autorisation caméra |
+| `WebView.swift` | `WKWebView`, le pont JS ⇄ Swift, les liens et l'autorisation caméra |
 | `Printers.swift` | le protocole `LabelPrinter` et le registre des imprimantes |
 | `FicheroD11s.swift` | le protocole de la Fichero D11s en CoreBluetooth |
 
@@ -48,6 +48,9 @@ window.webkit.messageHandlers.barda.postMessage({
 Swift répond par `window.__bardaReply(id, ok, message)`. Sans champ `printer`, c'est la D11s ; un
 identifiant inconnu reçoit une erreur claire. Côté web, tout est dans `src/lib/printers/native.ts`.
 
+Le pont répond à la page de ton instance, celle dont l'adresse est réglée dans l'app. Un lien vers
+un autre site s'ouvre dans Safari.
+
 Le rendu de l'étiquette reste **entièrement côté web** : Swift ne reçoit qu'une trame déjà
 encodée, la découpe au MTU et l'envoie. C'est ce qui garde l'app stable pendant que le site évolue.
 
@@ -63,11 +66,11 @@ Sans `Local.xcconfig`, l'app vise la démo publique, et l'adresse se change dans
 chargement échoue. En développement, l'adresse du Mac sur le réseau local
 (`http://192.168.1.x:3210`) est acceptée grâce à `NSAllowsLocalNetworking`.
 
-⚠️ **Durée de validité.** Avec un compte Apple Developer **payant**, le profil vaut un an. Avec un
+**Durée de validité.** Avec un compte Apple Developer **payant**, le profil vaut un an. Avec un
 compte **gratuit**, il expire au bout de **7 jours** et l'app cesse de s'ouvrir : à savoir avant
 de partir loin longtemps.
 
-⚠️ **Plateforme iOS dans Xcode.** Si Xcode liste ton iPhone comme *ineligible* (« iOS 26.x is not
+**Plateforme iOS dans Xcode.** Si Xcode liste ton iPhone comme *ineligible* (« iOS 26.x is not
 installed »), il manque la plateforme correspondante : Xcode ▸ Settings ▸ Components, ou
 `xcodebuild -downloadPlatform iOS` (plusieurs gigaoctets).
 

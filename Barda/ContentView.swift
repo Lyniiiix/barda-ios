@@ -54,19 +54,19 @@ struct ContentView: View {
             }
 
             if let loadError {
-                VStack(spacing: 16) {
-                    Text("Barda est injoignable").font(.headline)
-                    Text(loadError).font(.footnote).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Text(baseURL).font(.caption.monospaced()).foregroundStyle(.secondary)
+                ContentUnavailableView {
+                    Label("Barda est injoignable", systemImage: "wifi.slash")
+                } description: {
+                    Text(loadError)
+                    Text(baseURL).font(.footnote.monospaced())
+                } actions: {
                     // Côte à côte si la place suffit, empilés en très grand texte.
                     ViewThatFits(in: .horizontal) {
-                        HStack { errorButtons }
-                        VStack(spacing: 12) { errorButtons }
+                        HStack(spacing: 12) { changeButton; retryButton }
+                        VStack(spacing: 12) { retryButton; changeButton }
                     }
+                    .controlSize(.large)
                 }
-                .padding(28)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(fond)
             }
         }
@@ -89,13 +89,16 @@ struct ContentView: View {
                 reloadToken += 1
             }
         } message: {
-            Text("Par défaut \(defaultURL). En développement, l'adresse du Mac sur le réseau local convient aussi.")
+            Text("Par défaut : \(defaultURL)")
         }
     }
 
-    @ViewBuilder private var errorButtons: some View {
+    private var changeButton: some View {
         Button("Changer l'adresse") { draftURL = baseURL; editingURL = true }
             .buttonStyle(.bordered)
+    }
+
+    private var retryButton: some View {
         Button(action: retry) {
             HStack(spacing: 8) {
                 if connecting { ProgressView() }
