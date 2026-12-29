@@ -52,6 +52,7 @@ struct WebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.parent = self
         // Seul le jeton relance : `web.url` peut être nil après un échec, et s'y fier
         // risquerait de recharger à chaque rafraîchissement de la vue.
         if context.coordinator.reloadToken != reloadToken {
@@ -63,7 +64,9 @@ struct WebView: UIViewRepresentable {
     // MARK: - Coordinateur
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-        private let parent: WebView
+        /// Remis à jour par `updateUIView` : garder celui du lancement ferait refuser
+        /// la caméra du scanner après un changement de serveur.
+        fileprivate(set) var parent: WebView
         /// Un pilote par imprimante déjà utilisée. Celui par défaut est créé tout
         /// de suite : iOS demande l'autorisation Bluetooth au lancement, comme avant.
         private var printers: [String: LabelPrinter] = [:]
