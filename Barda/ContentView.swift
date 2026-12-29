@@ -19,14 +19,21 @@ struct ContentView: View {
     @State private var editingURL = false
     @State private var draftURL = ""
     @State private var reloadToken = 0
+    @State private var isLoading = true
+    /// Vrai dès qu'une page s'affiche : ensuite, c'est le site qui montre ses chargements.
+    @State private var pageShown = false
+    /// Maintient « Connexion… » un court instant, même si l'échec est immédiat (mode avion).
+    @State private var retrying = false
 
     private var url: URL { URL(string: baseURL) ?? URL(string: defaultURL)! }
+    private var connecting: Bool { isLoading || retrying }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             fond.ignoresSafeArea()
 
-            WebView(url: url, loadError: $loadError, toast: $toast, reloadToken: reloadToken)
+            WebView(url: url, loadError: $loadError, toast: $toast,
+                    isLoading: $isLoading, pageShown: $pageShown, reloadToken: reloadToken)
                 .ignoresSafeArea(.container, edges: .bottom)
 
             if let toast {
@@ -38,17 +45,24 @@ struct ContentView: View {
                     .transition(.opacity)
             }
 
+            if !pageShown && loadError == nil {
+                ProgressView("Chargement de Barda…")
+                    .multilineTextAlignment(.center)
+                    .padding(28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(fond)
+            }
+
             if let loadError {
                 VStack(spacing: 16) {
                     Text("Barda est injoignable").font(.headline)
                     Text(loadError).font(.footnote).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     Text(baseURL).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    HStack {
-                        Button("Changer l'adresse") { draftURL = baseURL; editingURL = true }
-                            .buttonStyle(.bordered)
-                        Button("Réessayer") { reloadToken += 1 }
-                            .buttonStyle(.borderedProminent)
+                    // Côte à côte si la place suffit, empilés en très grand texte.
+                    ViewThatFits(in: .horizontal) {
+                        HStack { errorButtons }
+                        VStack(spacing: 12) { errorButtons }
                     }
                 }
                 .padding(28)
@@ -57,6 +71,12 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: toast)
+        .onChange(of: connecting) { _, enCours in
+            // L'écran d'erreur ne change pas après un nouvel échec : VoiceOver doit le dire.
+            if !enCours, let loadError {
+                AccessibilityNotification.Announcement("Barda est injoignable. \(loadError)").post()
+            }
+        }
         .alert("Adresse de Barda", isPresented: $editingURL) {
             TextField("https://…", text: $draftURL)
                 .textInputAutocapitalization(.never)
@@ -65,10 +85,33 @@ struct ContentView: View {
             Button("Charger") {
                 baseURL = draftURL.trimmingCharacters(in: .whitespaces)
                 loadError = nil
+                pageShown = false
                 reloadToken += 1
             }
         } message: {
             Text("Par défaut \(defaultURL). En développement, l'adresse du Mac sur le réseau local convient aussi.")
+        }
+    }
+
+    @ViewBuilder private var errorButtons: some View {
+        Button("Changer l'adresse") { draftURL = baseURL; editingURL = true }
+            .buttonStyle(.bordered)
+        Button(action: retry) {
+            HStack(spacing: 8) {
+                if connecting { ProgressView() }
+                Text(connecting ? "Connexion…" : "Réessayer")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(connecting)
+    }
+
+    private func retry() {
+        retrying = true
+        reloadToken += 1
+        Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            retrying = false
         }
     }
 }
